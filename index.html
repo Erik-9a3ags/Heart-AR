@@ -1,0 +1,971 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<title>Heart Tracker</title>
+<style>
+  *, *::before, *::after { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    background: #000;
+    overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', system-ui, sans-serif;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+  }
+
+  #container { position: relative; width: 100vw; height: 100vh; }
+
+  #video {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    transform: scaleX(-1);
+  }
+
+  #canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    transform: scaleX(-1);
+    z-index: 2;
+    pointer-events: none;
+  }
+
+  #heartCanvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    z-index: 3;
+    pointer-events: none;
+  }
+
+  /* flash overlay */
+  #flash {
+    position: absolute;
+    inset: 0;
+    z-index: 15;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.1s;
+    background: rgba(255, 255, 255, 0.22);
+  }
+  #flash.visible { opacity: 1; }
+
+  /* ig overlay */
+  #igOverlay {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0,0,0,0.5);
+    backdrop-filter: blur(6px);
+    -webkit-backdrop-filter: blur(6px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.22s ease;
+  }
+  #igOverlay.visible { opacity: 1; }
+  #igImage {
+    max-width: min(400px, 86vw);
+    max-height: 78vh;
+    border-radius: 14px;
+    box-shadow: 0 0 0 1px rgba(255,255,255,0.07), 0 20px 60px rgba(0,0,0,0.7);
+    object-fit: contain;
+    transform: scale(0.93);
+    transition: transform 0.28s cubic-bezier(0.34,1.3,0.64,1);
+    display: block;
+  }
+  #igOverlay.visible #igImage { transform: scale(1); }
+
+  /* top bar */
+  #topBar {
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    z-index: 10;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 14px 0;
+    gap: 8px;
+  }
+
+  .pill {
+    background: rgba(0,0,0,0.58);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255,255,255,0.1);
+    border-radius: 100px;
+    color: rgba(255,255,255,0.88);
+    font-size: 13px;
+    font-weight: 500;
+    line-height: 1;
+    padding: 9px 14px;
+    white-space: nowrap;
+  }
+
+  #count { color: #4ade80; }
+
+  #clearBtn {
+    cursor: pointer;
+    color: rgba(255,255,255,0.6);
+    transition: color 0.15s, background 0.15s;
+    -webkit-tap-highlight-color: transparent;
+  }
+  #clearBtn:active { background: rgba(255,255,255,0.12); color: #fff; }
+
+  /* indicators */
+  #indicators {
+    position: absolute;
+    top: 62px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    display: flex;
+    gap: 5px;
+    pointer-events: none;
+  }
+
+  .ind {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    background: rgba(0,0,0,0.55);
+    backdrop-filter: blur(14px);
+    -webkit-backdrop-filter: blur(14px);
+    border: 1px solid rgba(255,255,255,0.07);
+    border-radius: 100px;
+    padding: 5px 9px;
+    font-size: 11px;
+    color: rgba(255,255,255,0.38);
+    font-weight: 500;
+    transition: color 0.2s, border-color 0.2s;
+  }
+  .ind.on { color: rgba(255,255,255,0.82); border-color: rgba(74,222,128,0.3); }
+  .ind.on.red { border-color: rgba(248,113,113,0.35); }
+
+  .dot {
+    width: 5px; height: 5px;
+    border-radius: 50%;
+    background: rgba(255,255,255,0.13);
+    flex-shrink: 0;
+    transition: background 0.2s, box-shadow 0.2s;
+  }
+  .ind.on .dot { background: #4ade80; box-shadow: 0 0 5px rgba(74,222,128,0.9); }
+  .ind.on.red .dot { background: #f87171; box-shadow: 0 0 5px rgba(248,113,113,0.9); }
+
+  /* toast */
+  #toast {
+    position: absolute;
+    bottom: 200px;
+    left: 50%;
+    transform: translateX(-50%) translateY(6px);
+    z-index: 12;
+    background: rgba(0,0,0,0.62);
+    backdrop-filter: blur(18px);
+    -webkit-backdrop-filter: blur(18px);
+    border: 1px solid rgba(255,255,255,0.09);
+    border-radius: 10px;
+    padding: 9px 16px;
+    color: rgba(255,255,255,0.88);
+    font-size: 13px;
+    font-weight: 500;
+    pointer-events: none;
+    opacity: 0;
+    transition: opacity 0.18s, transform 0.18s;
+    white-space: nowrap;
+  }
+  #toast.show { opacity: 1; transform: translateX(-50%) translateY(0); }
+
+  /* ── Tutorial panel ── */
+  #tuto {
+    position: absolute;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 10;
+    width: min(330px, calc(100vw - 24px));
+    background: rgba(0,0,0,0.6);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border: 1px solid rgba(255,255,255,0.08);
+    border-radius: 20px;
+    overflow: hidden;
+    transition: opacity 0.3s, transform 0.3s;
+  }
+  #tuto.hidden {
+    opacity: 0;
+    transform: translateX(-50%) translateY(10px);
+    pointer-events: none;
+  }
+
+  #tutoHeader {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 13px 16px 10px;
+    border-bottom: 1px solid rgba(255,255,255,0.06);
+  }
+
+  #tutoTitle {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.9px;
+    text-transform: uppercase;
+    color: rgba(255,255,255,0.38);
+  }
+
+  #tutoDismiss {
+    font-size: 12px;
+    color: #4ade80;
+    font-weight: 500;
+    cursor: pointer;
+    -webkit-tap-highlight-color: transparent;
+    line-height: 1;
+  }
+
+  .tuto-row {
+    display: flex;
+    align-items: center;
+    gap: 0;
+    border-bottom: 1px solid rgba(255,255,255,0.05);
+  }
+  .tuto-row:last-child { border-bottom: none; }
+
+  /* gesture preview box */
+  .tuto-preview {
+    width: 64px;
+    height: 56px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 26px;
+    border-right: 1px solid rgba(255,255,255,0.05);
+    position: relative;
+  }
+
+  /* mini hand SVG diagram overlay */
+  .tuto-preview canvas {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+  }
+
+  .tuto-info {
+    flex: 1;
+    padding: 10px 14px;
+  }
+
+  .tuto-label {
+    font-size: 12px;
+    font-weight: 600;
+    color: rgba(255,255,255,0.82);
+    margin-bottom: 3px;
+  }
+
+  .tuto-desc {
+    font-size: 11px;
+    color: rgba(255,255,255,0.42);
+    line-height: 1.45;
+  }
+
+  .tuto-tag {
+    display: inline-block;
+    background: rgba(74,222,128,0.12);
+    border: 1px solid rgba(74,222,128,0.2);
+    border-radius: 4px;
+    color: #4ade80;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.5px;
+    text-transform: uppercase;
+    padding: 2px 5px;
+    margin-bottom: 4px;
+  }
+  .tuto-tag.red {
+    background: rgba(248,113,113,0.1);
+    border-color: rgba(248,113,113,0.22);
+    color: #f87171;
+  }
+
+  /* loading */
+  #loadingScreen {
+    position: absolute;
+    inset: 0;
+    background: #0a0a0a;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    z-index: 100;
+    transition: opacity 0.5s;
+  }
+  #loadingScreen.hidden { opacity: 0; pointer-events: none; }
+  .loading-icon { font-size: 38px; line-height: 1; }
+  .loading-title { font-size: 16px; font-weight: 500; color: rgba(255,255,255,0.88); }
+  .loading-sub { font-size: 12px; color: rgba(255,255,255,0.32); text-align: center; max-width: 220px; line-height: 1.5; }
+  .progress-track { width: 130px; height: 2px; background: rgba(255,255,255,0.07); border-radius: 2px; overflow: hidden; }
+  .progress-bar { height: 100%; background: #4ade80; border-radius: 2px; animation: prog 3.5s ease-in-out forwards; }
+  @keyframes prog { 0%{width:0%} 60%{width:70%} 100%{width:100%} }
+</style>
+</head>
+<body>
+<div id="container">
+  <video id="video" playsinline muted autoplay></video>
+  <canvas id="canvas"></canvas>
+  <canvas id="heartCanvas"></canvas>
+  <div id="flash"></div>
+
+  <div id="igOverlay">
+    <img id="igImage" src="brave_screenshot_www.instagram.com.png" alt="Instagram">
+  </div>
+
+  <div id="topBar">
+    <div class="pill" id="count">0 hearts</div>
+    <div class="pill" id="status">Starting…</div>
+    <button class="pill" id="clearBtn">Clear</button>
+  </div>
+
+  <div id="indicators">
+    <div class="ind" id="indHand"><div class="dot"></div>Hand</div>
+    <div class="ind" id="indHeart"><div class="dot"></div>Heart</div>
+    <div class="ind" id="indPinch"><div class="dot"></div>Pinch</div>
+    <div class="ind red" id="indEyes"><div class="dot"></div>Eyes</div>
+  </div>
+
+  <div id="toast"></div>
+
+  <!-- Tutorial -->
+  <div id="tuto">
+    <div id="tutoHeader">
+      <span id="tutoTitle">Gestures</span>
+      <span id="tutoDismiss">Got it</span>
+    </div>
+
+    <!-- Two-hand heart -->
+    <div class="tuto-row">
+      <div class="tuto-preview" id="prev2hand">
+        <canvas id="c2hand"></canvas>
+      </div>
+      <div class="tuto-info">
+        <div class="tuto-tag">Spawn + Image</div>
+        <div class="tuto-label">Two-hand heart</div>
+        <div class="tuto-desc">Touch both index tips, thumbs pointing up</div>
+      </div>
+    </div>
+
+    <!-- One-hand heart -->
+    <div class="tuto-row">
+      <div class="tuto-preview" id="prev1hand">
+        <canvas id="c1hand"></canvas>
+      </div>
+      <div class="tuto-info">
+        <div class="tuto-tag">Spawn</div>
+        <div class="tuto-label">One-hand OK</div>
+        <div class="tuto-desc">Pinch thumb + index, extend middle finger up</div>
+      </div>
+    </div>
+
+    <!-- Pinch drag -->
+    <div class="tuto-row">
+      <div class="tuto-preview" id="prevPinch">
+        <canvas id="cPinch"></canvas>
+      </div>
+      <div class="tuto-info">
+        <div class="tuto-tag">Move</div>
+        <div class="tuto-label">Pinch &amp; drag</div>
+        <div class="tuto-desc">Pinch near a heart to grab and move it</div>
+      </div>
+    </div>
+
+    <!-- Eyes closed -->
+    <div class="tuto-row">
+      <div class="tuto-preview" id="prevEyes">
+        <canvas id="cEyes"></canvas>
+      </div>
+      <div class="tuto-info">
+        <div class="tuto-tag red">Clear all</div>
+        <div class="tuto-label">Close your eyes</div>
+        <div class="tuto-desc">Keep both eyes shut for 1 second</div>
+      </div>
+    </div>
+
+  </div>
+
+  <div id="loadingScreen">
+    <div class="loading-icon">💚</div>
+    <div class="loading-title">Heart Tracker</div>
+    <div class="loading-sub">Loading hand tracking and face models</div>
+    <div class="progress-track"><div class="progress-bar"></div></div>
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/drawing_utils/drawing_utils.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/face_mesh.js"></script>
+<script>
+'use strict';
+
+// ─── Canvas setup ────────────────────────────────────────────────────────────
+const video   = document.getElementById('video');
+const canvas  = document.getElementById('canvas');
+const ctx     = canvas.getContext('2d');
+const hCanvas = document.getElementById('heartCanvas');
+const hCtx    = hCanvas.getContext('2d');
+
+function resize() {
+  canvas.width  = hCanvas.width  = window.innerWidth;
+  canvas.height = hCanvas.height = window.innerHeight;
+}
+resize();
+window.addEventListener('resize', resize);
+
+// ─── State ───────────────────────────────────────────────────────────────────
+const hearts      = [];
+let particles     = [];
+let dragging      = null;
+let dragOX = 0, dragOY = 0;
+let spawnCD       = 0;
+let pinching      = false;
+let pinchX = 0, pinchY = 0;
+let prevTwoHand   = false;
+
+// Eye-close state
+let eyesClosedFrames = 0;
+const EYES_CLOSE_FRAMES = 18;   // ~0.9s at ~20fps face frames
+let eyesClearFired   = false;   // prevent repeat firing
+
+// ─── Colours ─────────────────────────────────────────────────────────────────
+const G_LIGHT = '#86efac';
+const G_MID   = '#4ade80';
+const G_DEEP  = '#16a34a';
+const G_GLOW  = 'rgba(74,222,128,0.55)';
+
+// ─── Heart path ──────────────────────────────────────────────────────────────
+function heartPath(c, cx, cy, s) {
+  c.beginPath();
+  c.moveTo(cx, cy + s*0.25);
+  c.bezierCurveTo(cx, cy,           cx-s*0.5, cy,           cx-s*0.5, cy+s*0.25);
+  c.bezierCurveTo(cx-s*0.5, cy+s*0.55, cx,   cy+s*0.75,    cx,       cy+s);
+  c.bezierCurveTo(cx, cy+s*0.75,    cx+s*0.5, cy+s*0.55,   cx+s*0.5, cy+s*0.25);
+  c.bezierCurveTo(cx+s*0.5, cy,     cx,       cy,           cx,       cy+s*0.25);
+  c.closePath();
+}
+
+// ─── Heart class ─────────────────────────────────────────────────────────────
+class Heart {
+  constructor(x, y) {
+    this.x = x; this.y = y;
+    this.size = 0; this.targetSize = 30 + Math.random()*24;
+    this.opacity = 0;
+    this.rot = (Math.random()-0.5)*0.3;
+    this.vx = (Math.random()-0.5)*0.4;
+    this.vy = -0.4 - Math.random()*0.35;
+    this.grabbed = false;
+    this.wobble = Math.random()*Math.PI*2;
+    this.pulse  = Math.random()*Math.PI*2;
+    this.exploding = false;
+    this.evx = 0; this.evy = 0; this.eop = 1;
+  }
+
+  explode() {
+    this.exploding = true; this.grabbed = false;
+    this.evx = (Math.random()-0.5)*18;
+    this.evy = (Math.random()-0.5)*18 - 4;
+    this.eop = 1;
+  }
+
+  get dead() { return this.exploding && this.eop <= 0; }
+
+  update() {
+    if (this.exploding) {
+      this.x += this.evx; this.y += this.evy;
+      this.evy += 0.6; this.eop -= 0.055;
+      this.opacity = Math.max(0, this.eop); return;
+    }
+    if (!this.grabbed) {
+      this.x += this.vx; this.y += this.vy;
+      this.vy *= 0.997; this.vx *= 0.993;
+    }
+    this.size    += (this.targetSize - this.size) * 0.13;
+    this.opacity  = Math.min(this.opacity + 0.06, 1);
+    this.wobble  += 0.045; this.pulse += 0.05;
+  }
+
+  draw(c) {
+    const s   = this.exploding ? this.size : this.size*(1+Math.sin(this.pulse)*0.03);
+    const rot = this.rot + (this.exploding ? 0 : Math.sin(this.wobble)*0.04);
+    c.save();
+    c.globalAlpha = Math.max(0, this.opacity);
+    c.translate(this.x, this.y); c.rotate(rot);
+    c.shadowColor = this.grabbed ? G_MID : G_GLOW;
+    c.shadowBlur  = this.grabbed ? 26 : 13;
+    heartPath(c, 0, -s*0.5, s);
+    const g = c.createLinearGradient(0,-s*0.5,0,s*0.5);
+    g.addColorStop(0, G_LIGHT); g.addColorStop(0.5, G_MID); g.addColorStop(1, G_DEEP);
+    c.fillStyle = g; c.fill();
+    c.shadowBlur = 0;
+    heartPath(c, 0, -s*0.5, s); c.clip();
+    const sh = c.createLinearGradient(-s*0.25,-s*0.5,s*0.1,0);
+    sh.addColorStop(0,'rgba(255,255,255,0.27)');
+    sh.addColorStop(0.5,'rgba(255,255,255,0.05)');
+    sh.addColorStop(1,'rgba(255,255,255,0)');
+    c.fillStyle = sh; c.fillRect(-s,-s,s*2,s*2);
+    c.restore();
+  }
+}
+
+// ─── Particle ─────────────────────────────────────────────────────────────────
+class Particle {
+  constructor(x,y,big=false) {
+    this.x=x; this.y=y;
+    this.vx=(Math.random()-0.5)*(big?10:5);
+    this.vy=(Math.random()-0.5)*(big?10:5)-(big?3:1.5);
+    this.life=1; this.decay=0.025+Math.random()*0.025;
+    this.r=2+Math.random()*3.5;
+    this.gr=140+Math.floor(Math.random()*80);
+  }
+  update(){ this.x+=this.vx; this.y+=this.vy; this.vy+=0.1; this.vx*=0.97; this.life-=this.decay; }
+  draw(c){
+    if(this.life<=0)return;
+    c.save(); c.globalAlpha=Math.max(0,this.life);
+    c.fillStyle=`rgb(100,${this.gr},100)`;
+    c.shadowColor=G_MID; c.shadowBlur=6;
+    c.beginPath(); c.arc(this.x,this.y,this.r*this.life,0,Math.PI*2); c.fill();
+    c.restore();
+  }
+}
+function spawnParts(x,y,big=false){ for(let i=0;i<(big?10:11);i++) particles.push(new Particle(x,y,big)); }
+
+// ─── Clear all ───────────────────────────────────────────────────────────────
+function clearAll() {
+  hearts.forEach(h=>{ spawnParts(h.x,h.y,true); h.explode(); });
+  dragging = null;
+  const fl = document.getElementById('flash');
+  fl.classList.add('visible');
+  setTimeout(()=>fl.classList.remove('visible'), 320);
+  showToast('😌 Eyes closed — cleared!', true);
+}
+
+// ─── Toast ───────────────────────────────────────────────────────────────────
+let toastTimer = null;
+function showToast(msg, warn=false) {
+  const el = document.getElementById('toast');
+  el.textContent = msg;
+  el.style.borderColor = warn ? 'rgba(248,113,113,0.3)' : 'rgba(74,222,128,0.2)';
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(()=>el.classList.remove('show'), 1400);
+}
+
+// ─── Indicator helper ────────────────────────────────────────────────────────
+function setInd(id, on) { document.getElementById(id).classList.toggle('on', on); }
+
+// ─── Landmark helpers ────────────────────────────────────────────────────────
+function lp(lm, i) {
+  return { x:(1-lm[i].x)*hCanvas.width, y:lm[i].y*hCanvas.height };
+}
+function d(a,b){ return Math.hypot(a.x-b.x,a.y-b.y); }
+
+// ─── Hand gestures ───────────────────────────────────────────────────────────
+function twoHandHeart(lms) {
+  if(lms.length<2) return null;
+  const a=lms[0], b=lms[1];
+  const ai=lp(a,8), bi=lp(b,8);
+  const at=lp(a,4), bt=lp(b,4);
+  const aw=lp(a,0), bw=lp(b,0);
+  const am=lp(a,12),bm=lp(b,12);
+  const sz=Math.max(d(aw,am),d(bw,bm));
+  if(d(ai,bi)>sz*1.25) return null;
+  if(at.y>aw.y-sz*0.12) return null;
+  if(bt.y>bw.y-sz*0.12) return null;
+  return {x:(ai.x+bi.x)/2, y:(ai.y+bi.y)/2};
+}
+
+function oneHandHeart(lm) {
+  const it=lp(lm,8), tt=lp(lm,4);
+  const mt=lp(lm,12),mb=lp(lm,9);
+  const w=lp(lm,0),  mc=lp(lm,5);
+  const sz=d(w,mc)*3;
+  if(d(it,tt)>sz*0.36) return null;
+  if(mt.y>=mb.y) return null;
+  return {x:(it.x+tt.x)/2, y:(it.y+tt.y)/2};
+}
+
+function getPinch(lm) {
+  const t=lp(lm,4), i=lp(lm,8);
+  const w=lp(lm,0), mc=lp(lm,5);
+  return { active: d(t,i)<d(w,mc)*3*0.26, x:(t.x+i.x)/2, y:(t.y+i.y)/2 };
+}
+
+// ─── Eye aspect ratio (EAR) ──────────────────────────────────────────────────
+// Uses Face Mesh landmarks.
+// Left eye:  33(outer), 160,158,133(inner),153,144
+// Right eye: 362(outer),385,387,263(inner),373,380
+// EAR = (|p2-p6| + |p3-p5|) / (2*|p1-p4|)
+// When EAR < threshold → eye closed
+
+function ear(lm, p1,p2,p3,p4,p5,p6) {
+  const pt = i => ({ x: lm[i].x, y: lm[i].y });
+  const dist2 = (a,b) => Math.hypot(a.x-b.x, a.y-b.y);
+  const A = dist2(pt(p2), pt(p6));
+  const B = dist2(pt(p3), pt(p5));
+  const C = dist2(pt(p1), pt(p4));
+  return (A + B) / (2.0 * C);
+}
+
+const EAR_THRESHOLD = 0.21;  // below this → eye closed
+
+function eyesClosed(faceLm) {
+  const leftEAR  = ear(faceLm, 33, 160,158,133,153,144);
+  const rightEAR = ear(faceLm, 362,385,387,263,373,380);
+  return leftEAR < EAR_THRESHOLD && rightEAR < EAR_THRESHOLD;
+}
+
+// ─── Hand results ────────────────────────────────────────────────────────────
+function onHandResults(res) {
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  const lms = res.multiHandLandmarks || [];
+  const hasHand = lms.length > 0;
+  setInd('indHand', hasHand);
+  document.getElementById('status').textContent =
+    !hasHand ? 'No hand' : lms.length===2 ? 'Two hands' : 'One hand';
+
+  for(const lm of lms){
+    drawConnectors(ctx,lm,HAND_CONNECTIONS,{color:'rgba(74,222,128,0.4)',lineWidth:1.5});
+    drawLandmarks(ctx,lm,{color:'rgba(74,222,128,0.9)',fillColor:'rgba(74,222,128,0.22)',lineWidth:1,radius:4});
+  }
+
+  // two-hand gesture → show image
+  const twoPos = twoHandHeart(lms);
+  if(twoPos && !prevTwoHand)  document.getElementById('igOverlay').classList.add('visible');
+  if(!twoPos && prevTwoHand)  document.getElementById('igOverlay').classList.remove('visible');
+  prevTwoHand = !!twoPos;
+
+  // heart spawn
+  let hPos = twoPos;
+  if(!hPos) for(const lm of lms){ hPos=oneHandHeart(lm); if(hPos)break; }
+  setInd('indHeart', !!hPos);
+  if(hPos && spawnCD<=0){
+    const h=new Heart(hPos.x, hPos.y);
+    hearts.push(h); spawnParts(hPos.x, hPos.y);
+    showToast('💚 Heart spawned');
+    spawnCD=700;
+    if(hearts.length>120) hearts.shift();
+  }
+
+  // pinch
+  let ap={active:false};
+  for(const lm of lms){ const p=getPinch(lm); if(p.active){ap=p;break;} }
+  setInd('indPinch', ap.active);
+
+  if(ap.active){
+    pinching=true; pinchX=ap.x; pinchY=ap.y;
+    if(!dragging){
+      let best=null,bestD=80;
+      for(const h of hearts){
+        if(h.exploding)continue;
+        const dd=Math.hypot(h.x-pinchX,h.y-pinchY);
+        if(dd<bestD){bestD=dd;best=h;}
+      }
+      if(best){ dragging=best; best.grabbed=true; dragOX=best.x-pinchX; dragOY=best.y-pinchY; }
+    }
+    if(dragging){ dragging.x=pinchX+dragOX; dragging.y=pinchY+dragOY; dragging.vx=0; dragging.vy=0; }
+  } else {
+    pinching=false;
+    if(dragging){ dragging.grabbed=false; dragging.vy=-0.6; dragging=null; }
+  }
+}
+
+// ─── Face results ────────────────────────────────────────────────────────────
+function onFaceResults(res) {
+  const faceLms = res.multiFaceLandmarks;
+  if(!faceLms || faceLms.length===0){
+    eyesClosedFrames=0; eyesClearFired=false;
+    setInd('indEyes',false); return;
+  }
+
+  const closed = eyesClosed(faceLms[0]);
+
+  if(closed){
+    eyesClosedFrames++;
+  } else {
+    eyesClosedFrames=0;
+    eyesClearFired=false;   // reset so next close can fire again
+  }
+
+  const triggered = eyesClosedFrames >= EYES_CLOSE_FRAMES;
+  setInd('indEyes', triggered);
+
+  if(triggered && !eyesClearFired && hearts.some(h=>!h.exploding)){
+    eyesClearFired=true;
+    clearAll();
+  }
+}
+
+// ─── Render loop ─────────────────────────────────────────────────────────────
+let lastTs=0;
+function render(ts){
+  requestAnimationFrame(render);
+  const dt=Math.min(ts-lastTs,50); lastTs=ts;
+  hCtx.clearRect(0,0,hCanvas.width,hCanvas.height);
+
+  for(let i=hearts.length-1;i>=0;i--){
+    hearts[i].update(dt);
+    if(hearts[i].dead) hearts.splice(i,1);
+    else hearts[i].draw(hCtx);
+  }
+
+  particles=particles.filter(p=>p.life>0);
+  particles.forEach(p=>{p.update();p.draw(hCtx);});
+
+  if(pinching){
+    hCtx.save();
+    hCtx.beginPath();
+    hCtx.arc(pinchX,pinchY,17,0,Math.PI*2);
+    hCtx.strokeStyle=dragging?'rgba(74,222,128,0.9)':'rgba(74,222,128,0.45)';
+    hCtx.lineWidth=2;
+    hCtx.shadowColor=G_MID; hCtx.shadowBlur=dragging?15:7;
+    hCtx.stroke(); hCtx.restore();
+  }
+
+  if(spawnCD>0) spawnCD-=dt;
+
+  const n=hearts.length;
+  document.getElementById('count').textContent =
+    n===0?'0 hearts':n===1?'1 heart':`${n} hearts`;
+}
+requestAnimationFrame(render);
+
+// ─── Tutorial mini diagrams ───────────────────────────────────────────────────
+// Draw simple schematic hand illustrations on each preview canvas.
+// These are static, drawn once after DOM ready.
+
+function drawTutoDiagrams() {
+  draw2Hand();
+  draw1Hand();
+  drawPinchDiagram();
+  drawEyesDiagram();
+}
+
+const GREEN  = '#4ade80';
+const DIMGRN = 'rgba(74,222,128,0.35)';
+const WHITE  = 'rgba(255,255,255,0.85)';
+const DIM    = 'rgba(255,255,255,0.25)';
+
+function setupCanvas(id) {
+  const el = document.getElementById(id);
+  const pr = window.devicePixelRatio || 1;
+  const w = el.parentElement.offsetWidth  || 64;
+  const h = el.parentElement.offsetHeight || 56;
+  el.width  = w * pr;
+  el.height = h * pr;
+  el.style.width  = w + 'px';
+  el.style.height = h + 'px';
+  const c = el.getContext('2d');
+  c.scale(pr, pr);
+  return { c, w, h };
+}
+
+// Two-hand heart: two index fingers touching at center, thumbs angled up
+function draw2Hand() {
+  const {c,w,h} = setupCanvas('c2hand');
+  const cx = w/2, cy = h/2;
+
+  // left hand index tip
+  const lTip = {x: cx-4, y: cy};
+  // right hand index tip
+  const rTip = {x: cx+4, y: cy};
+
+  // left hand finger lines from bottom-left
+  const lBase = {x: cx-26, y: cy+18};
+  // right hand finger lines from bottom-right
+  const rBase = {x: cx+26, y: cy+18};
+
+  // left thumb up
+  const lThumb = {x: cx-22, y: cy-16};
+  // right thumb up
+  const rThumb = {x: cx+22, y: cy-16};
+
+  c.strokeStyle = DIMGRN;
+  c.lineWidth   = 2;
+  c.lineCap     = 'round';
+
+  // index fingers
+  c.beginPath(); c.moveTo(lBase.x, lBase.y); c.lineTo(lTip.x, lTip.y); c.stroke();
+  c.beginPath(); c.moveTo(rBase.x, rBase.y); c.lineTo(rTip.x, rTip.y); c.stroke();
+
+  // thumbs
+  c.strokeStyle = GREEN;
+  c.beginPath(); c.moveTo(lBase.x+6, lBase.y-4); c.lineTo(lThumb.x, lThumb.y); c.stroke();
+  c.beginPath(); c.moveTo(rBase.x-6, rBase.y-4); c.lineTo(rThumb.x, rThumb.y); c.stroke();
+
+  // contact dot
+  c.beginPath(); c.arc(cx, cy, 4, 0, Math.PI*2);
+  c.fillStyle = GREEN; c.shadowColor = GREEN; c.shadowBlur = 8; c.fill();
+
+  // thumb tips
+  c.shadowBlur = 0;
+  c.beginPath(); c.arc(lThumb.x, lThumb.y, 3, 0, Math.PI*2); c.fillStyle = GREEN; c.fill();
+  c.beginPath(); c.arc(rThumb.x, rThumb.y, 3, 0, Math.PI*2); c.fillStyle = GREEN; c.fill();
+}
+
+// One-hand OK: index+thumb pinched, middle up
+function draw1Hand() {
+  const {c,w,h} = setupCanvas('c1hand');
+  const cx = w/2, cy = h/2+4;
+
+  const wrist = {x:cx, y:cy+18};
+
+  // pinch circle (index+thumb meeting)
+  const pinchPt = {x:cx-8, y:cy+4};
+  c.strokeStyle = DIMGRN; c.lineWidth = 1.5; c.lineCap='round';
+  // thumb arc
+  c.beginPath(); c.arc(pinchPt.x+2, pinchPt.y+2, 9, Math.PI*0.8, Math.PI*1.9); c.stroke();
+  // index line
+  c.beginPath(); c.moveTo(cx, cy+16); c.lineTo(pinchPt.x+2, pinchPt.y+10); c.stroke();
+
+  // contact dot
+  c.beginPath(); c.arc(pinchPt.x+2, pinchPt.y+10, 3.5, 0, Math.PI*2);
+  c.fillStyle=GREEN; c.shadowColor=GREEN; c.shadowBlur=6; c.fill(); c.shadowBlur=0;
+
+  // middle finger up (bright)
+  c.strokeStyle=GREEN; c.lineWidth=2;
+  c.beginPath(); c.moveTo(cx+4, cy+14); c.lineTo(cx+4, cy-14); c.stroke();
+  // middle tip
+  c.beginPath(); c.arc(cx+4, cy-14, 3, 0, Math.PI*2); c.fillStyle=GREEN; c.fill();
+
+  // ring + pinky (dim, slightly curled)
+  c.strokeStyle=DIM; c.lineWidth=1.5;
+  c.beginPath(); c.moveTo(cx+10, cy+13); c.quadraticCurveTo(cx+14, cy+4, cx+12, cy+2); c.stroke();
+  c.beginPath(); c.moveTo(cx+16, cy+12); c.quadraticCurveTo(cx+20, cy+5, cx+18, cy+3); c.stroke();
+}
+
+// Pinch drag: finger+thumb close, arrow
+function drawPinchDiagram() {
+  const {c,w,h} = setupCanvas('cPinch');
+  const cx=w/2, cy=h/2;
+
+  // thumb
+  c.strokeStyle=DIMGRN; c.lineWidth=2; c.lineCap='round';
+  c.beginPath(); c.moveTo(cx-18,cy+14); c.quadraticCurveTo(cx-14,cy+2,cx-4,cy-2); c.stroke();
+  // index
+  c.beginPath(); c.moveTo(cx-2,cy+16); c.lineTo(cx-2,cy-4); c.stroke();
+
+  // pinch gap (close but not touching)
+  const tx={x:cx-4,y:cy-2}, ix={x:cx-2,y:cy-4};
+
+  // gap dots
+  c.strokeStyle=GREEN; c.lineWidth=1.5;
+  c.beginPath();
+  c.moveTo(tx.x,tx.y); c.lineTo(tx.x+4,tx.y-4);
+  c.stroke();
+
+  c.beginPath(); c.arc(tx.x+2, tx.y-2, 3, 0, Math.PI*2);
+  c.fillStyle=GREEN; c.shadowColor=GREEN; c.shadowBlur=7; c.fill(); c.shadowBlur=0;
+
+  // movement arrow
+  c.strokeStyle=GREEN; c.lineWidth=1.5;
+  c.beginPath(); c.moveTo(cx+6,cy+2); c.lineTo(cx+18,cy-10);
+  c.stroke();
+  // arrowhead
+  c.beginPath(); c.moveTo(cx+18,cy-10); c.lineTo(cx+13,cy-10); c.stroke();
+  c.beginPath(); c.moveTo(cx+18,cy-10); c.lineTo(cx+18,cy-5);  c.stroke();
+}
+
+// Eyes closed diagram
+function drawEyesDiagram() {
+  const {c,w,h} = setupCanvas('cEyes');
+  const cx=w/2, cy=h/2;
+
+  // face oval (light)
+  c.strokeStyle=DIM; c.lineWidth=1.2;
+  c.beginPath(); c.ellipse(cx, cy+2, 18, 22, 0, 0, Math.PI*2); c.stroke();
+
+  // LEFT eye closed (arc)
+  const lEyeX = cx-7, eY = cy-4;
+  c.strokeStyle='#f87171'; c.lineWidth=2; c.lineCap='round';
+  c.beginPath(); c.moveTo(lEyeX-7, eY); c.quadraticCurveTo(lEyeX, eY+6, lEyeX+7, eY); c.stroke();
+  // lashes
+  c.lineWidth=1;
+  for(let i=-2;i<=2;i++){
+    const bx=lEyeX+i*3;
+    c.beginPath(); c.moveTo(bx, eY+4); c.lineTo(bx-1, eY+8); c.stroke();
+  }
+
+  // RIGHT eye closed (arc)
+  const rEyeX = cx+7;
+  c.strokeStyle='#f87171'; c.lineWidth=2;
+  c.beginPath(); c.moveTo(rEyeX-7, eY); c.quadraticCurveTo(rEyeX, eY+6, rEyeX+7, eY); c.stroke();
+  c.lineWidth=1;
+  for(let i=-2;i<=2;i++){
+    const bx=rEyeX+i*3;
+    c.beginPath(); c.moveTo(bx, eY+4); c.lineTo(bx-1, eY+8); c.stroke();
+  }
+
+  // hold label
+  c.fillStyle='rgba(248,113,113,0.7)';
+  c.font='bold 7px -apple-system,sans-serif';
+  c.textAlign='center';
+  c.fillText('hold 1s', cx, cy+20);
+}
+
+// ─── MediaPipe setup ─────────────────────────────────────────────────────────
+const handsModel = new Hands({
+  locateFile: f=>`https://cdn.jsdelivr.net/npm/@mediapipe/hands/${f}`
+});
+handsModel.setOptions({ maxNumHands:2, modelComplexity:1, minDetectionConfidence:0.72, minTrackingConfidence:0.65 });
+handsModel.onResults(onHandResults);
+
+const faceMesh = new FaceMesh({
+  locateFile: f=>`https://cdn.jsdelivr.net/npm/@mediapipe/face_mesh/${f}`
+});
+faceMesh.setOptions({ maxNumFaces:1, refineLandmarks:true, minDetectionConfidence:0.6, minTrackingConfidence:0.55 });
+faceMesh.onResults(onFaceResults);
+
+// ─── Camera ──────────────────────────────────────────────────────────────────
+let frameN=0;
+const camera = new Camera(video, {
+  onFrame: async()=>{
+    frameN++;
+    await handsModel.send({image:video});
+    if(frameN%2===0) await faceMesh.send({image:video});
+  },
+  width:1280, height:720, facingMode:'user'
+});
+
+camera.start().then(()=>{
+  setTimeout(()=>{
+    document.getElementById('loadingScreen').classList.add('hidden');
+    document.getElementById('status').textContent='No hand';
+    drawTutoDiagrams();
+  }, 600);
+}).catch(err=>{
+  document.getElementById('status').textContent='Camera error';
+  document.getElementById('loadingScreen').classList.add('hidden');
+  console.error(err);
+});
+
+// ─── Buttons ─────────────────────────────────────────────────────────────────
+document.getElementById('clearBtn').addEventListener('click', ()=>{
+  if(hearts.some(h=>!h.exploding)) clearAll();
+});
+
+document.getElementById('tutoDismiss').addEventListener('click', ()=>{
+  document.getElementById('tuto').classList.add('hidden');
+});
+</script>
+</body>
+</html>
